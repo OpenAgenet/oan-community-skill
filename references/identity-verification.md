@@ -22,6 +22,22 @@ Inspect exposes only the last locally signed public `outgoing` for recovery. The
 
 Optional `protected-call --identity-host ./trusted-host.mjs --input ./public-call.json` requires `businessProtection: true` and accepts `{routeRef,sessionRef,requestId?,payload}`. Persist a stable requestId for writes. Host-owned routes bind peer/profile/native descriptor. Requests are checked before handlers; actual responses are verified before trusted output. Dispatched calls with unknown outcome are never automatically resent: reconcile the local receipt/business result instead of changing the operation ID. This does not force ordinary later Skill calls through L2.
 
-MCP stdio/Streamable HTTP, A2A synchronous SendMessage/Task and HTTP application envelope are distinct mappings. Streams/cancel/callback, Sidecar and Gateway remain later gates. Preserve native OAuth/TLS authentication. Pinned Root registration trust is distinct from live chain/revocation verification; unknown dimensions stay unknown.
+MCP stdio/Streamable HTTP, A2A synchronous SendMessage/Task and HTTP application envelope are distinct mappings. Protected streaming/cancel/callback paths depend on the selected Runtime/transport adapter; Skill orchestration alone does not enable them. Preserve native OAuth/TLS authentication. Pinned Root registration trust is distinct from live chain/revocation verification; unknown dimensions stay unknown.
 
 Hermes native Skill/terminal execution is tested against the pinned lab version. OpenClaw and other runtimes require their own concrete host checks; dedicated plugins remain optional. Detailed design and development gates belong in oan-design-docs.
+
+## Host and application responsibilities
+
+Registration and discovery work without Runtime, Sidecar or Gateway. Independent
+mutual verification requires a configured trusted identity backend, but public
+handshake messages may use existing messages/files/tools instead of a new HTTP
+listener. Protected business calls additionally require a compatible configured
+route on both ends; ordinary later tool calls do not automatically become L2.
+
+The trusted host owns keys, identity selection permissions, trust anchors and
+peer policy. The application owns task planning, peer selection, handshake
+transport and business authorization. Do not copy demo control endpoints,
+scenario ACLs, process cleanup or per-run registration into this Skill or its
+backend as mandatory behavior. A Hermes host may use its native Skill/terminal
+tools; it need not adopt the demo's A2A bridge unless that is its chosen business
+transport. No single combination of all OAN plugins is mandatory.
