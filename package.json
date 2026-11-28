@@ -1,6 +1,6 @@
 {
   "name": "@openagenet/oan-community-skill",
-  "version": "1.1.2",
+  "version": "1.2.2",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -40,7 +40,7 @@
     "test": "node ./node_modules/tsx/dist/cli.mjs tests/oan-community-skill-tests.ts && node ./node_modules/tsx/dist/cli.mjs tests/community-current-contract-tests.ts && npm run build && node tests/community-cli-tests.mjs && tsx --test tests/runtime-handoff.test.ts tests/identity-verification.test.ts tests/presentation-handoff.test.ts"
   },
   "dependencies": {
-    "@openagenet/oan-sdk-ts": "1.1.1"
+    "@openagenet/oan-sdk-ts": "1.2.1"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
