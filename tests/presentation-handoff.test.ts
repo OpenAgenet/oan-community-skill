@@ -1,3 +1,8 @@
+// Copyright (c) 2026 OpenAgenet contributors
+//
+// Initial author: JINLIANG XU
+// Email: jlxufly@gmail.com
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -60,7 +65,6 @@ test('policy refusal remains explicit and the trusted backend performs no signin
     capabilities: { ...COMMUNITY_PRESENTATION_CAPABILITIES, workflow: true, modes: ['required'] as const },
     async call(name: string) {
       if (name === 'presentation.present') handoffCalls++;
-      // The adapter checks policy before calling its Runtime signer.
       throw { code: 'presentation_consent_denied' };
     },
   };

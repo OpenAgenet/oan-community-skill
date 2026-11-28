@@ -19,7 +19,6 @@ export const COMMUNITY_PRESENTATION_CAPABILITIES: CommunityPresentationCapabilit
   modes: Object.freeze(['disabled'] as const),
 });
 
-/** Installed and authenticated local host only. Never construct this adapter from peer JSON. */
 export interface CommunityPresentationBackend {
   capabilities: CommunityPresentationCapabilities;
   call(name: string, input: unknown): Promise<unknown>;
