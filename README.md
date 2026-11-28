@@ -347,4 +347,8 @@ Registration results may include a local-only Runtime material manifest. See [Ru
 
 ## Mutual identity verification framework
 
+### Verifiable presentation handoff
+
+`OanSkill` exposes `presentationCapabilities()`, `requestPresentation()`, `presentCredentials()` and `explainPresentationResult()` for a locally authenticated `CommunityPresentationBackend`. These methods pass public intent and opaque references only. Receipt explanation repeats the original peer, purpose, operation, protocol, session, route and request reference so the trusted backend can reject cross-session reuse. Complete VC/VP values, challenges, proofs and private material remain inside the Runtime adapter. The default capability is disabled, so registration, discovery and existing protected calls do not change unless a host explicitly enables `optional` or `required` VP handling.
+
 The community Skill supports mutual identity verification through an explicitly configured authenticated local Runtime host. Use `oan-community identity-capabilities --identity-host trusted-host.mjs`, then `verify-identity` with the same host. The default without a host remains unavailable. Optional `protected-call` uses a host-configured route and verifies the actual request/result separately from the handshake. Hermes native Skill/terminal execution is tested against the pinned lab version; other hosts require their own integration checks. Registration/discovery continue to work without Runtime, Sidecar or Gateway. See [verification workflow](references/identity-verification.md).

@@ -17,6 +17,7 @@ deployment environments.
 Use this skill for:
 
 - checking mutual identity verification capabilities and guiding local setup; never report an unavailable workflow as completed
+- requesting and presenting complete-VC VP through an authenticated local Runtime handoff, and explaining only its redacted verification receipt
 - validating a resource registration submission
 - creating or reusing local identity material for a resource owner
 - drafting registration material from a resource description file, harvested
@@ -496,3 +497,9 @@ Read [references/identity-verification.md](references/identity-verification.md) 
 Run `identity-capabilities --identity-host <trusted-local-module>` first. `workflow: true` means the configured host provides begin/accept/advance/inspect/close; without a host it remains false and verification fails closed. Use `verify-identity --identity-host <trusted-local-module> --input <public-input.json>` to exchange the four signed public messages. Resume through inspect; only report completion after signed final confirmation and both local checks. Do not load private identity contents into model context or substitute DID comparison or a peer's natural-language acknowledgement for proof.
 
 Registration/discovery remain independent of this backend. A completed handshake proves the stated identities within that session and evidence scope; it does not automatically protect later business traffic. Use a separate protected invocation for request/result binding.
+
+## Verifiable Presentations
+
+Use `presentationCapabilities()` before a VP workflow. The default capability is disabled; a trusted local adapter must explicitly report `oan-vp-v1` and the requested `disabled|optional|required` mode. Use `requestPresentation()` to pass only credential types, purpose, peer DID, operation, protocol, session reference and route reference. Use `presentCredentials()` with the opaque request reference. `explainPresentationResult()` must repeat the request reference, purpose, peer, operation, protocol, session and route together with the opaque receipt reference; the backend rechecks this context so a receipt cannot be reused as a bearer token in another session.
+
+Never pass a complete VC or VP, challenge, proof value, token, private key, key reference, identity path, caller ID or tenant ID through these tools. Credential selection, consent, signing, request verification and receipt storage stay inside Runtime. Tool output is restricted to status, credential types, issuers, a bounded claims summary, public error code and opaque references. `optional` against an old Runtime returns an explicit degraded result; `required` fails closed. Neither result may be described as verified.

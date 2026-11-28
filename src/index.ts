@@ -20,6 +20,10 @@ import { createDefaultProfile } from "./profiles.js";
 import {inspectCommunityEvidence, type CommunityEvidenceBackend} from './evidence.js';
 import {communityVerifyIdentity,communityProtectedCall,type CommunityIdentityBackend} from './identity-backend.js';
 import {COMMUNITY_IDENTITY_VERIFICATION_CAPABILITIES} from './identity-verification.js';
+import {
+  COMMUNITY_PRESENTATION_CAPABILITIES, communityExplainPresentationResult,
+  communityPresentCredentials, communityRequestPresentation, type CommunityPresentationBackend
+} from './presentation-backend.js';
 export * from './evidence.js';
 export * from './publication-backend.js';
 import { discoverResourcesWithSkill } from "./discovery.js";
@@ -58,7 +62,7 @@ import type {
 export class OanSkill {
   readonly profile: OanSkillProfile;
 
-  constructor(profile: Partial<OanSkillProfile> = {}, private readonly options: { fetchImpl?: typeof fetch; evidenceBackend?: CommunityEvidenceBackend;identityBackend?:CommunityIdentityBackend } = {}) {
+  constructor(profile: Partial<OanSkillProfile> = {}, private readonly options: { fetchImpl?: typeof fetch; evidenceBackend?: CommunityEvidenceBackend;identityBackend?:CommunityIdentityBackend;presentationBackend?:CommunityPresentationBackend } = {}) {
     this.profile = createDefaultProfile(profile);
   }
 
@@ -73,6 +77,10 @@ export class OanSkill {
   verifyIdentity(input:Parameters<typeof communityVerifyIdentity>[0]){return communityVerifyIdentity(input,this.options.identityBackend);}
   protectedCall(input:Parameters<typeof communityProtectedCall>[0]){return communityProtectedCall(input,this.options.identityBackend);}
   identityCapabilities(){return this.options.identityBackend?.capabilities??COMMUNITY_IDENTITY_VERIFICATION_CAPABILITIES;}
+  requestPresentation(input:Parameters<typeof communityRequestPresentation>[0]){return communityRequestPresentation(input,this.options.presentationBackend);}
+  presentCredentials(input:Parameters<typeof communityPresentCredentials>[0]){return communityPresentCredentials(input,this.options.presentationBackend);}
+  explainPresentationResult(input:Parameters<typeof communityExplainPresentationResult>[0]){return communityExplainPresentationResult(input,this.options.presentationBackend);}
+  presentationCapabilities(){return this.options.presentationBackend?.capabilities??COMMUNITY_PRESENTATION_CAPABILITIES;}
 
   register(input: RegistrationSkillInput) {
     return registerResourceWithSkill(this.profile, input, this.options);
@@ -148,3 +156,4 @@ export * from "./runtime-handoff.js";
 
 export * from "./identity-verification.js";
 export * from './identity-backend.js';
+export * from './presentation-backend.js';
