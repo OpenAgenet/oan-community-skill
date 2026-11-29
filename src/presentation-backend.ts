@@ -7,14 +7,14 @@ export type CommunityPresentationProtocol = 'a2a' | 'mcp' | 'hermes' | 'http';
 
 export interface CommunityPresentationCapabilities {
   contractVersion: 1;
-  profile: 'oan-vp-v1';
+  profile: 'oan-vp';
   workflow: boolean;
   modes: readonly CommunityVpMode[];
 }
 
 export const COMMUNITY_PRESENTATION_CAPABILITIES: CommunityPresentationCapabilities = Object.freeze({
   contractVersion: 1,
-  profile: 'oan-vp-v1',
+  profile: 'oan-vp',
   workflow: false,
   modes: Object.freeze(['disabled'] as const),
 });
@@ -106,7 +106,7 @@ function validateIntent(input: unknown, extraKeys: readonly string[] = []): inpu
 function capabilityResult(mode: CommunityVpMode, backend?: CommunityPresentationBackend): SafePresentationResult | undefined {
   if (mode === 'disabled') return { status: 'degraded', errorCode: 'presentation_mode_disabled' };
   const capabilities = backend?.capabilities;
-  const supported = capabilities?.contractVersion === 1 && capabilities.profile === 'oan-vp-v1'
+  const supported = capabilities?.contractVersion === 1 && capabilities.profile === 'oan-vp'
     && capabilities.workflow === true && capabilities.modes.includes(mode);
   if (supported) return undefined;
   return mode === 'optional'

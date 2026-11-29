@@ -97,6 +97,7 @@ const registrarDid = "did:oan:2Xr85:HmxwAudrBEA87hc6tv9JQx91cNfLqHwv";
 const requests: Array<{ url: string; body?: any }> = [];
 const posts: ResourceRegistrationSubmission[] = [];
 let rejectRegistration = false;
+let omitIssuedCredentialProofContext = false;
 const mock = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -246,9 +247,12 @@ const mock = (async (input: string | URL | Request, init?: RequestInit) => {
         validFrom: "2026-11-29T00:00:00.000Z",
         credentialSubject: { id: body.challenge.resourceDid },
         proof: {
+          ...(!omitIssuedCredentialProofContext ? {
+            "@context": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"],
+          } : {}),
           type: "DataIntegrityProof", cryptosuite: "eddsa-jcs-2022",
           created: "2026-11-29T00:00:00.000Z", proofPurpose: "assertionMethod",
-          verificationMethod: `${registrarDid}#key-1`, proofValue: `z${"1".repeat(64)}`,
+          verificationMethod: `${registrarDid}#key-multikey`, proofValue: `z${"1".repeat(64)}`,
         },
       },
     });
@@ -502,6 +506,17 @@ try {
     idempotencyKey: "community-issue-0001",
   });
   assert(issued.ok, issued.errorMessage ?? "registration credential issue failed");
+  omitIssuedCredentialProofContext = true;
+  const missingProofContext = await skill.issueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    operation: "initial_issue",
+    idempotencyKey: "community-issue-0003",
+  });
+  omitIssuedCredentialProofContext = false;
+  assert.equal(missingProofContext.ok, false);
+  assert.equal(missingProofContext.errorMessage, "invalid_credential_issue_response");
   const invalidReissue = await skill.issueRegistrationCredential({
     resourceDid: external.data!.registration.resourceDid,
     identityDir: dir,

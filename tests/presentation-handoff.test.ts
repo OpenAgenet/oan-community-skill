@@ -129,7 +129,7 @@ test('CLI request, presentation and explanation use only the trusted presentatio
   await writeFile(host, `
 export function createPresentationBackend() {
   return {
-    capabilities: { contractVersion: 1, profile: 'oan-vp-v1', workflow: true, modes: ['required'] },
+    capabilities: { contractVersion: 1, profile: 'oan-vp', workflow: true, modes: ['required'] },
     async call(name, input) {
       if (name === 'presentation.request') return { status: 'requested', requestRef: 'request-cli' };
       if (name === 'presentation.present') return { status: 'sent', requestRef: input.requestRef, receiptId: 'receipt-cli' };
