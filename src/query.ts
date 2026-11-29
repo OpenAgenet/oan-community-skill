@@ -6,6 +6,7 @@ import type {
 import {
   assertDidOan,
   canonicalJson,
+  validateCurrentCredentialStructure,
   type OanIdentityRecord,
 } from "@openagenet/oan-sdk-ts";
 import { createPrivateKey, sign, randomUUID } from "node:crypto";
@@ -70,6 +71,110 @@ export interface RegistrationCredentialInput {
   identityDir?: string;
   controllerIdentityId?: string;
   controllerIdentity?: OanIdentityRecord;
+}
+
+export interface RegistrationCredentialIssueInput extends RegistrationCredentialInput {
+  operation: "initial_issue" | "reissue";
+  currentCredentialId?: string;
+  idempotencyKey: string;
+}
+
+export async function issueRegistrationCredentialWithSkill(
+  profile: OanSkillProfile,
+  input: RegistrationCredentialIssueInput,
+  options: SkillClientFactoryOptions = {},
+): Promise<SkillActionResult<unknown>> {
+  try {
+    objectInput(input, "input");
+    assertDidOan(input.resourceDid);
+    stringInput(input.idempotencyKey, "idempotencyKey");
+    if (input.currentCredentialId !== undefined) stringInput(input.currentCredentialId, "currentCredentialId");
+    if (!["initial_issue", "reissue"].includes(input.operation)
+      || input.idempotencyKey.length < 16 || input.idempotencyKey.length > 256
+      || (input.operation === "initial_issue" && input.currentCredentialId !== undefined)
+      || (input.operation === "reissue" && !input.currentCredentialId)) {
+      throw new Error("credential_issue_operation_conflict");
+    }
+    const snapshot = input.controllerIdentity ? undefined : await loadIdentityStoreSnapshot(input.identityDir);
+    const identity = input.controllerIdentity ?? [...snapshot!.subjects, ...snapshot!.agents]
+      .find(record => record.id === input.controllerIdentityId);
+    if (!identity) throw new Error("controller_identity_required");
+    const registrarDid = await resolveRegistrarDid(profile, undefined, options);
+    const path = `/resources/${encodeURIComponent(input.resourceDid)}/registration-credential/issue`;
+    const challenge = {
+      resourceDid: input.resourceDid,
+      controllerDid: identity.did,
+      verificationMethod: identity.verificationMethodId,
+      purpose: "registration-credential-issue",
+      audience: registrarDid,
+      control: {
+        operation: input.operation,
+        ...(input.currentCredentialId ? { currentCredentialId: input.currentCredentialId } : {}),
+        idempotencyKey: input.idempotencyKey,
+      },
+      nonce: randomUUID(),
+      created: new Date().toISOString(),
+    };
+    const signature = sign(null, Buffer.from(canonicalJson(challenge), "utf8"),
+      createPrivateKey({ key: identity.privateKeyJwk, format: "jwk" }));
+    const body = {
+      challenge,
+      controllerDidDocument: identity.didDocument,
+      proof: {
+        type: "Ed25519Signature2020",
+        creator: identity.verificationMethodId,
+        verificationMethod: identity.verificationMethodId,
+        created: challenge.created,
+        proofPurpose: "capabilityInvocation",
+        proofValue: `z${base58(signature)}`,
+      },
+    };
+    const { assertPublicMaterial } = await import("./registration.js");
+    assertPublicMaterial(body);
+    const response = await createSkillFetch(profile, options.fetchImpl)(
+      `${selectRegistrarEndpoint(profile)}${path}`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+    );
+    const result = await response.json();
+    if (!response.ok) throw new OanHttpError(response.status, response.url, result);
+    return { ok: true, data: validateCredentialIssueResponse(result, {
+      resourceDid: input.resourceDid,
+      operation: input.operation,
+      currentCredentialId: input.currentCredentialId,
+    }) };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function validateCredentialIssueResponse(value: unknown, expected: {
+  resourceDid: string;
+  operation: "initial_issue" | "reissue";
+  currentCredentialId?: string;
+}): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("invalid_credential_issue_response");
+  }
+  const response = structuredClone(value) as Record<string, unknown>;
+  const credential = response.credential;
+  if (response.status !== "issued" || response.operation !== expected.operation
+    || response.resourceDid !== expected.resourceDid
+    || !Number.isSafeInteger(response.generation) || Number(response.generation) < 1
+    || !credential || typeof credential !== "object" || Array.isArray(credential)) {
+    throw new Error("invalid_credential_issue_response");
+  }
+  try {
+    validateCurrentCredentialStructure(credential as Record<string, unknown>);
+  } catch {
+    throw new Error("invalid_credential_issue_response");
+  }
+  const parsed = credential as Record<string, unknown>;
+  const subject = parsed.credentialSubject as Record<string, unknown> | undefined;
+  if (subject?.id !== expected.resourceDid
+    || (expected.operation === "reissue" && parsed.id === expected.currentCredentialId)) {
+    throw new Error("invalid_credential_issue_response");
+  }
+  return response;
 }
 
 /** Uses the node's controller-bound query protocol; no registration write or key upload. */

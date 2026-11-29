@@ -216,6 +216,43 @@ const mock = (async (input: string | URL | Request, init?: RequestInit) => {
       registrationCredential: { type: ["VerifiableCredential"] },
     });
   }
+  if (url.endsWith("/registration-credential/issue")) {
+    const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let value = 0n;
+    for (const char of body.proof.proofValue.slice(1)) value = value * 58n + BigInt(alphabet.indexOf(char));
+    let hex = value.toString(16);
+    if (hex.length % 2) hex = "0" + hex;
+    const bytes = Buffer.concat([
+      Buffer.alloc(body.proof.proofValue.slice(1).match(/^1*/)[0].length),
+      Buffer.from(hex, "hex"),
+    ]);
+    const method = body.controllerDidDocument.verificationMethod.find(
+      (entry: any) => entry.id === body.challenge.verificationMethod,
+    );
+    assert(verify(null, Buffer.from(canonicalJson(body.challenge), "utf8"),
+      createPublicKey({ key: method.publicKeyJwk, format: "jwk" }), bytes));
+    assert.equal(body.challenge.audience, registrarDid);
+    assert.equal(body.challenge.purpose, "registration-credential-issue");
+    return json({
+      status: "issued",
+      operation: body.challenge.control.operation,
+      resourceDid: body.challenge.resourceDid,
+      generation: 1,
+      credential: {
+        "@context": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"],
+        id: "urn:uuid:new",
+        type: ["VerifiableCredential", "ExampleCredential"],
+        issuer: registrarDid,
+        validFrom: "2026-11-29T00:00:00.000Z",
+        credentialSubject: { id: body.challenge.resourceDid },
+        proof: {
+          type: "DataIntegrityProof", cryptosuite: "eddsa-jcs-2022",
+          created: "2026-11-29T00:00:00.000Z", proofPurpose: "assertionMethod",
+          verificationMethod: `${registrarDid}#key-1`, proofValue: `z${"1".repeat(64)}`,
+        },
+      },
+    });
+  }
   if (url.endsWith("/discovery/resources/query"))
     return json({
       discoveryDid: "test",
@@ -457,6 +494,23 @@ try {
       })
     ).ok,
   );
+  const issued = await skill.issueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    operation: "initial_issue",
+    idempotencyKey: "community-issue-0001",
+  });
+  assert(issued.ok, issued.errorMessage ?? "registration credential issue failed");
+  const invalidReissue = await skill.issueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    operation: "reissue",
+    idempotencyKey: "community-issue-0002",
+  });
+  assert.equal(invalidReissue.ok, false);
+  assert.equal(invalidReissue.errorMessage, "credential_issue_operation_conflict");
   const managed = (await loadIdentityStoreSnapshot(dir)).agents.find(record => record.did === external.localIdentity!.did)!;
   const customDraft = structuredClone(posts.find(post => post.resourceDid === managed.did)!);
   customDraft.didDocument.service![0].version = "interface-v2";
