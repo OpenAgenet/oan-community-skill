@@ -98,6 +98,11 @@ const requests: Array<{ url: string; body?: any }> = [];
 const posts: ResourceRegistrationSubmission[] = [];
 let rejectRegistration = false;
 let omitIssuedCredentialProofContext = false;
+let revocationCredential: Record<string, unknown> | undefined;
+let revokedCredentialId: string | undefined;
+let uncertainRevocationWrite = true;
+let statusIssuerDid = registrarDid;
+let replacementCredentialId = "urn:uuid:replacement";
 const mock = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -214,9 +219,33 @@ const mock = (async (input: string | URL | Request, init?: RequestInit) => {
     assert.equal(body.challenge.path, new URL(url).pathname);
     return json({
       resourceDid: body.challenge.resourceDid,
-      registrationCredential: { type: ["VerifiableCredential"] },
+      registrationCredential: revocationCredential ?? { type: ["VerifiableCredential"] },
     });
   }
+  if (/\/credentials\/[^/]+\/revoke$/.test(new URL(url).pathname)) {
+    const method = body.controllerDidDocument.verificationMethod.find(
+      (entry: any) => entry.id === body.challenge.verificationMethod,
+    );
+    assert(verify(null, Buffer.from(canonicalJson(body.challenge), "utf8"),
+      createPublicKey({ key: method.publicKeyJwk, format: "jwk" }),
+      decodeSignature(body.proof.proofValue.slice(1))));
+    assert.equal(body.challenge.credentialId, revocationCredential?.id);
+    assert.equal(body.challenge.purpose, "credential-revocation");
+    revokedCredentialId = body.challenge.credentialId;
+    if (uncertainRevocationWrite) {
+      uncertainRevocationWrite = false;
+      throw new Error("connection closed after commit");
+    }
+    return json({ status: "revoked", credentialId: revokedCredentialId,
+      requestId: "root-proxy-request-1", deliveryStatus: "ready" });
+  }
+  if (url.endsWith("/credentials/status-1")) return json({
+    issuerDid: statusIssuerDid, credentialId: revokedCredentialId ?? revocationCredential?.id,
+    subjectDid: (revocationCredential?.credentialSubject as any)?.id,
+    state: revokedCredentialId ? "revoked" : "active", updatedAt: new Date().toISOString(),
+    nextUpdate: new Date(Date.now() + 30_000).toISOString(),
+    ...(revokedCredentialId ? { requestId: "root-proxy-request-1", deliveryStatus: "ready" } : {}),
+  });
   if (url.endsWith("/registration-credential/issue")) {
     const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     let value = 0n;
@@ -234,18 +263,23 @@ const mock = (async (input: string | URL | Request, init?: RequestInit) => {
       createPublicKey({ key: method.publicKeyJwk, format: "jwk" }), bytes));
     assert.equal(body.challenge.audience, registrarDid);
     assert.equal(body.challenge.purpose, "registration-credential-issue");
+    const reissue = body.challenge.control.operation === "reissue";
     return json({
       status: "issued",
       operation: body.challenge.control.operation,
       resourceDid: body.challenge.resourceDid,
-      generation: 1,
+      generation: reissue ? 2 : 1,
       credential: {
         "@context": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"],
-        id: "urn:uuid:new",
+        id: reissue ? replacementCredentialId : "urn:uuid:current",
         type: ["VerifiableCredential", "ExampleCredential"],
         issuer: registrarDid,
         validFrom: "2026-11-29T00:00:00.000Z",
         credentialSubject: { id: body.challenge.resourceDid },
+        credentialStatus: {
+          id: reissue ? "https://r.test/credentials/status-2" : "https://r.test/credentials/status-1",
+          type: "OANCredentialStatus",
+        },
         proof: {
           ...(!omitIssuedCredentialProofContext ? {
             "@context": ["https://www.w3.org/ns/credentials/v2", "https://www.openagenet.xyz/ns/credentials"],
@@ -506,6 +540,67 @@ try {
     idempotencyKey: "community-issue-0001",
   });
   assert(issued.ok, issued.errorMessage ?? "registration credential issue failed");
+  revocationCredential = structuredClone((issued.data as any).credential);
+  revocationCredential!.credentialStatus = {
+    id: "https://r.test/credentials/status-1", type: "OANCredentialStatus",
+  };
+  const revoked = await skill.revokeRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    credentialId: String(revocationCredential!.id),
+    reasonCode: "controller_request",
+    idempotencyKey: "community-revoke-0001",
+  });
+  assert(revoked.ok, revoked.errorMessage ?? "registration credential revocation failed");
+  assert.equal(revoked.data?.requestId, "root-proxy-request-1");
+  assert.equal(revoked.data?.confirmedFromStatus, true);
+  const replacementPath = join(dir, "lifecycle", "registration-vc-replacement.json");
+  const reissued = await skill.reissueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    currentCredentialId: String(revocationCredential!.id),
+    idempotencyKey: "community-reissue-0001",
+    credentialOutputPath: replacementPath,
+  });
+  assert(reissued.ok, reissued.errorMessage ?? "registration credential reissue failed");
+  assert.equal(reissued.data?.credentialOutputPath, replacementPath);
+  assert.equal(JSON.parse(await readFile(replacementPath, "utf8")).id, "urn:uuid:replacement");
+  const reissuedRetry = await skill.reissueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    currentCredentialId: String(revocationCredential!.id),
+    idempotencyKey: "community-reissue-0001",
+    credentialOutputPath: replacementPath,
+  });
+  assert(reissuedRetry.ok, reissuedRetry.errorMessage ?? "idempotent credential reissue failed");
+  replacementCredentialId = "urn:uuid:conflicting-replacement";
+  const conflictingOutput = await skill.reissueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    currentCredentialId: String(revocationCredential!.id),
+    idempotencyKey: "community-reissue-0002",
+    credentialOutputPath: replacementPath,
+  });
+  replacementCredentialId = "urn:uuid:replacement";
+  assert.equal(conflictingOutput.ok, false);
+  assert.equal(conflictingOutput.errorMessage, "credential_output_conflict");
+  assert.equal(JSON.parse(await readFile(replacementPath, "utf8")).id, "urn:uuid:replacement");
+  statusIssuerDid = "did:oan:2Xr85:2LmNo3PqRsTuVwXyZaBcDeFgHiJkLmNo";
+  const forgedStatus = await skill.revokeRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    credentialId: String(revocationCredential!.id),
+    reasonCode: "controller_request",
+    idempotencyKey: "community-revoke-0002",
+  });
+  statusIssuerDid = registrarDid;
+  assert.equal(forgedStatus.ok, false);
+  assert.equal(forgedStatus.errorMessage, "credential_revocation_status_not_confirmed");
   omitIssuedCredentialProofContext = true;
   const missingProofContext = await skill.issueRegistrationCredential({
     resourceDid: external.data!.registration.resourceDid,

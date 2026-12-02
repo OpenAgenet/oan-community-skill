@@ -42,8 +42,8 @@ import {
   registerFromResourceDescriptionWithSkill,
 } from "./resource-description.js";
 import { validateRegistrationInput } from "./validation.js";
-import { issueRegistrationCredentialWithSkill, queryResourceWithSkill, listResourcesWithSkill, registrationCredentialStatusWithSkill, registrationCredentialWithSkill,
-  type ResourceQueryInput, type ResourceListInput, type RegistrationCredentialInput, type RegistrationCredentialIssueInput } from "./query.js";
+import { issueRegistrationCredentialWithSkill, reissueRegistrationCredentialWithSkill, revokeRegistrationCredentialWithSkill, queryResourceWithSkill, listResourcesWithSkill, registrationCredentialStatusWithSkill, registrationCredentialWithSkill,
+  type ResourceQueryInput, type ResourceListInput, type RegistrationCredentialInput, type RegistrationCredentialIssueInput, type RegistrationCredentialReissueInput, type RegistrationCredentialRevokeInput } from "./query.js";
 import type {
   DiscoveryQueryAssistInput,
   DiscoverySkillInput,
@@ -124,6 +124,14 @@ export class OanSkill {
 
   issueRegistrationCredential(input: RegistrationCredentialIssueInput) {
     return issueRegistrationCredentialWithSkill(this.profile, input, this.options);
+  }
+
+  revokeRegistrationCredential(input: RegistrationCredentialRevokeInput) {
+    return revokeRegistrationCredentialWithSkill(this.profile, input, this.options);
+  }
+
+  reissueRegistrationCredential(input: RegistrationCredentialReissueInput) {
+    return reissueRegistrationCredentialWithSkill(this.profile, input, this.options);
   }
 
   async registrationDomains() {

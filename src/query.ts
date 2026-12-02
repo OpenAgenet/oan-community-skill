@@ -5,11 +5,18 @@ import type {
 } from "@openagenet/oan-sdk-ts/protocol-types";
 import {
   assertDidOan,
+  assertRegistrationCredentialContinuity,
   canonicalJson,
+  createRegistrationCredentialRevokeRequest,
+  parseRegistrationCredentialRevokeResponse,
+  parseRegistrationCredentialStatusResponse,
+  registrationCredentialRevokePath,
   validateCurrentCredentialStructure,
   type OanIdentityRecord,
 } from "@openagenet/oan-sdk-ts";
 import { createPrivateKey, sign, randomUUID } from "node:crypto";
+import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { loadIdentityStoreSnapshot } from "@openagenet/oan-sdk-ts/identity-store-node";
 import { resolveRegistrarDid } from "./registrar.js";
 import { OanHttpError } from "@openagenet/oan-sdk-ts/client";
@@ -21,6 +28,7 @@ import {
 import { selectRegistrarEndpoint } from "./profiles.js";
 import type { OanSkillProfile, SkillActionResult } from "./types.js";
 import { stringInput, objectInput } from "./input.js";
+import type { RegistrationCredentialRevocationReason } from "@openagenet/oan-sdk-ts/protocol-types";
 
 /** Public Registrar projection; hashes on older records may lack the algorithm prefix. */
 export interface PublicRegistrationRecord {
@@ -77,6 +85,210 @@ export interface RegistrationCredentialIssueInput extends RegistrationCredential
   operation: "initial_issue" | "reissue";
   currentCredentialId?: string;
   idempotencyKey: string;
+}
+
+export interface RegistrationCredentialRevokeInput extends RegistrationCredentialInput {
+  credentialId: string;
+  reasonCode: RegistrationCredentialRevocationReason;
+  idempotencyKey: string;
+}
+
+export interface RegistrationCredentialRevokeResult {
+  status: "revoked";
+  credentialId: string;
+  requestId: string;
+  deliveryStatus?: string;
+  statusReference: string;
+  confirmedFromStatus: boolean;
+}
+
+export interface RegistrationCredentialReissueInput extends RegistrationCredentialInput {
+  currentCredentialId: string;
+  idempotencyKey: string;
+  credentialOutputPath: string;
+}
+
+export interface RegistrationCredentialReissueResult {
+  response: Record<string, unknown>;
+  credentialOutputPath: string;
+}
+
+export async function revokeRegistrationCredentialWithSkill(
+  profile: OanSkillProfile,
+  input: RegistrationCredentialRevokeInput,
+  options: SkillClientFactoryOptions = {},
+): Promise<SkillActionResult<RegistrationCredentialRevokeResult>> {
+  try {
+    objectInput(input, "input");
+    assertDidOan(input.resourceDid);
+    stringInput(input.credentialId, "credentialId");
+    stringInput(input.idempotencyKey, "idempotencyKey");
+    if (input.idempotencyKey.length < 16 || input.idempotencyKey.length > 256
+      || input.idempotencyKey.trim() !== input.idempotencyKey) {
+      throw new Error("credential_revocation_idempotency_key_invalid");
+    }
+    const snapshot = input.controllerIdentity ? undefined : await loadIdentityStoreSnapshot(input.identityDir);
+    const identity = input.controllerIdentity ?? [...snapshot!.subjects, ...snapshot!.agents]
+      .find(record => record.id === input.controllerIdentityId);
+    if (!identity) throw new Error("controller_identity_required");
+    const current = await registrationCredentialWithSkill(profile, {
+      resourceDid: input.resourceDid,
+      controllerIdentity: identity,
+    }, options);
+    if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
+    const credential = current.data?.registrationCredential;
+    if (!credential || typeof credential !== "object" || Array.isArray(credential)
+      || (credential as Record<string, unknown>).id !== input.credentialId) {
+      throw new Error("credential_revocation_current_credential_mismatch");
+    }
+    validateCurrentCredentialStructure(credential as Record<string, unknown>);
+    const registrarDid = await resolveRegistrarDid(profile, undefined, options);
+    const credentialRecord = credential as Record<string, unknown>;
+    const credentialSubject = credentialRecord.credentialSubject;
+    if (credentialRecord.issuer !== registrarDid
+      || !credentialSubject || typeof credentialSubject !== "object" || Array.isArray(credentialSubject)
+      || (credentialSubject as Record<string, unknown>).id !== input.resourceDid) {
+      throw new Error("credential_revocation_current_credential_mismatch");
+    }
+    const signer = {
+      algorithm: "Ed25519" as const,
+      keyId: identity.verificationMethodId,
+      async publicKey() { return structuredClone(identity.publicKeyJwk) as any; },
+      async signPreparedInput(bytes: Uint8Array) {
+        return new Uint8Array(sign(null, Buffer.from(bytes),
+          createPrivateKey({ key: identity.privateKeyJwk, format: "jwk" })));
+      },
+    };
+    const request = await createRegistrationCredentialRevokeRequest({
+      credentialId: input.credentialId,
+      controllerDid: identity.did,
+      registrarDid,
+      controllerDidDocument: identity.didDocument,
+      reasonCode: input.reasonCode,
+      idempotencyKey: input.idempotencyKey,
+      nonce: randomUUID(),
+      signer,
+    });
+    const { assertPublicMaterial } = await import("./registration.js");
+    assertPublicMaterial(request);
+    const endpoint = selectRegistrarEndpoint(profile);
+    if (!endpoint) throw new Error("missing_registrar_endpoint");
+    const statusValue = credentialRecord.credentialStatus;
+    const statusReference = statusValue && typeof statusValue === "object" && !Array.isArray(statusValue)
+      ? String((statusValue as Record<string, unknown>).id ?? "") : "";
+    const statusUrl = new URL(statusReference);
+    const registrarUrl = new URL(endpoint);
+    const registrarPath = registrarUrl.pathname.endsWith("/")
+      ? registrarUrl.pathname : `${registrarUrl.pathname}/`;
+    if (!statusReference || statusUrl.origin !== registrarUrl.origin
+      || !statusUrl.pathname.startsWith(registrarPath)) {
+      throw new Error("credential_revocation_status_reference_invalid");
+    }
+    let receipt: ReturnType<typeof parseRegistrationCredentialRevokeResponse> | undefined;
+    try {
+      const response = await createSkillFetch(profile, options.fetchImpl)(
+        `${endpoint}${registrationCredentialRevokePath(input.credentialId)}`,
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) },
+      );
+      const value = await response.json();
+      if (!response.ok) throw new OanHttpError(response.status, response.url, value);
+      receipt = parseRegistrationCredentialRevokeResponse(value, input.credentialId);
+    } catch (error) {
+      if (error instanceof OanHttpError) throw error;
+    }
+    const statusResponse = await createSkillFetch(profile, options.fetchImpl)(statusUrl);
+    const status = await statusResponse.json();
+    if (!statusResponse.ok) {
+      throw new Error("credential_revocation_status_not_confirmed");
+    }
+    let statusRecord: ReturnType<typeof parseRegistrationCredentialStatusResponse>;
+    try {
+      statusRecord = parseRegistrationCredentialStatusResponse(status, {
+        issuerDid: registrarDid,
+        credentialId: input.credentialId,
+        subjectDid: input.resourceDid,
+        state: "revoked",
+      });
+    } catch {
+      throw new Error("credential_revocation_status_not_confirmed");
+    }
+    const requestId = receipt?.requestId
+      ?? (typeof statusRecord.requestId === "string" ? statusRecord.requestId : undefined);
+    const deliveryStatus = receipt?.deliveryStatus
+      ?? (typeof statusRecord.deliveryStatus === "string" ? statusRecord.deliveryStatus : undefined);
+    if (!requestId) throw new Error("credential_revocation_receipt_not_confirmed");
+    return { ok: true, data: {
+      status: "revoked", credentialId: input.credentialId,
+      requestId, ...(deliveryStatus ? { deliveryStatus } : {}),
+      statusReference, confirmedFromStatus: receipt === undefined,
+    } };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function reissueRegistrationCredentialWithSkill(
+  profile: OanSkillProfile,
+  input: RegistrationCredentialReissueInput,
+  options: SkillClientFactoryOptions = {},
+): Promise<SkillActionResult<RegistrationCredentialReissueResult>> {
+  try {
+    objectInput(input, "input");
+    assertDidOan(input.resourceDid);
+    stringInput(input.currentCredentialId, "currentCredentialId", true);
+    stringInput(input.idempotencyKey, "idempotencyKey", true);
+    stringInput(input.credentialOutputPath, "credentialOutputPath", true);
+    const current = await registrationCredentialWithSkill(profile, input, options);
+    if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
+    const previous = current.data?.registrationCredential;
+    if (!previous || typeof previous !== "object" || Array.isArray(previous)
+      || (previous as Record<string, unknown>).id !== input.currentCredentialId) {
+      throw new Error("credential_reissue_current_credential_mismatch");
+    }
+    const issued = await issueRegistrationCredentialWithSkill(profile, {
+      ...input, operation: "reissue",
+    }, options);
+    if (!issued.ok || !issued.data || typeof issued.data !== "object" || Array.isArray(issued.data)) {
+      throw new Error(issued.errorMessage ?? "credential_reissue_failed");
+    }
+    const response = issued.data as Record<string, unknown>;
+    const replacement = response.credential;
+    if (!replacement || typeof replacement !== "object" || Array.isArray(replacement)) {
+      throw new Error("invalid_credential_issue_response");
+    }
+    assertRegistrationCredentialContinuity(previous as Record<string, unknown>,
+      replacement as Record<string, unknown>, input.resourceDid);
+    const outputPath = await saveCredentialAtomically(input.credentialOutputPath, replacement);
+    return { ok: true, data: { response: structuredClone(response), credentialOutputPath: outputPath } };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+async function saveCredentialAtomically(path: string, credential: unknown): Promise<string> {
+  const target = resolve(path);
+  await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+  try {
+    const existing = JSON.parse(await readFile(target, "utf8"));
+    if (canonicalJson(existing) === canonicalJson(credential)) return target;
+    throw new Error("credential_output_conflict");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  await writeFile(temporary, JSON.stringify(credential, null, 2) + "\n", {
+    encoding: "utf8", mode: 0o600, flag: "wx",
+  });
+  try {
+    await link(temporary, target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const existing = JSON.parse(await readFile(target, "utf8"));
+    if (canonicalJson(existing) !== canonicalJson(credential)) throw new Error("credential_output_conflict");
+  } finally {
+    await unlink(temporary).catch(() => {});
+  }
+  return target;
 }
 
 export async function issueRegistrationCredentialWithSkill(
