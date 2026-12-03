@@ -91,6 +91,7 @@ export interface RegistrationCredentialRevokeInput extends RegistrationCredentia
   credentialId: string;
   reasonCode: RegistrationCredentialRevocationReason;
   idempotencyKey: string;
+  currentCredential?: Readonly<Record<string, unknown>>;
 }
 
 export interface RegistrationCredentialRevokeResult {
@@ -106,6 +107,7 @@ export interface RegistrationCredentialReissueInput extends RegistrationCredenti
   currentCredentialId: string;
   idempotencyKey: string;
   credentialOutputPath: string;
+  currentCredential?: Readonly<Record<string, unknown>>;
 }
 
 export interface RegistrationCredentialReissueResult {
@@ -131,12 +133,15 @@ export async function revokeRegistrationCredentialWithSkill(
     const identity = input.controllerIdentity ?? [...snapshot!.subjects, ...snapshot!.agents]
       .find(record => record.id === input.controllerIdentityId);
     if (!identity) throw new Error("controller_identity_required");
-    const current = await registrationCredentialWithSkill(profile, {
-      resourceDid: input.resourceDid,
-      controllerIdentity: identity,
-    }, options);
-    if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
-    const credential = current.data?.registrationCredential;
+    let credential: unknown = input.currentCredential;
+    if (credential === undefined) {
+      const current = await registrationCredentialWithSkill(profile, {
+        resourceDid: input.resourceDid,
+        controllerIdentity: identity,
+      }, options);
+      if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
+      credential = current.data?.registrationCredential;
+    }
     if (!credential || typeof credential !== "object" || Array.isArray(credential)
       || (credential as Record<string, unknown>).id !== input.credentialId) {
       throw new Error("credential_revocation_current_credential_mismatch");
@@ -238,9 +243,12 @@ export async function reissueRegistrationCredentialWithSkill(
     stringInput(input.currentCredentialId, "currentCredentialId", true);
     stringInput(input.idempotencyKey, "idempotencyKey", true);
     stringInput(input.credentialOutputPath, "credentialOutputPath", true);
-    const current = await registrationCredentialWithSkill(profile, input, options);
-    if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
-    const previous = current.data?.registrationCredential;
+    let previous: unknown = input.currentCredential;
+    if (previous === undefined) {
+      const current = await registrationCredentialWithSkill(profile, input, options);
+      if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
+      previous = current.data?.registrationCredential;
+    }
     if (!previous || typeof previous !== "object" || Array.isArray(previous)
       || (previous as Record<string, unknown>).id !== input.currentCredentialId) {
       throw new Error("credential_reissue_current_credential_mismatch");

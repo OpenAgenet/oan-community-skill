@@ -103,6 +103,7 @@ let revokedCredentialId: string | undefined;
 let uncertainRevocationWrite = true;
 let statusIssuerDid = registrarDid;
 let replacementCredentialId = "urn:uuid:replacement";
+let registrationCredentialReadCount = 0;
 const mock = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -193,6 +194,7 @@ const mock = (async (input: string | URL | Request, init?: RequestInit) => {
       : json({ status: "submitted", resourceDid: body.resourceDid });
   }
   if (url.endsWith("/registration-credential")) {
+    registrationCredentialReadCount += 1;
     const alphabet =
       "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     let value = 0n;
@@ -555,6 +557,34 @@ try {
   assert(revoked.ok, revoked.errorMessage ?? "registration credential revocation failed");
   assert.equal(revoked.data?.requestId, "root-proxy-request-1");
   assert.equal(revoked.data?.confirmedFromStatus, true);
+  const readsBeforeLocalRevoke = registrationCredentialReadCount;
+  const revokedFromLocalReceipt = await skill.revokeRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    credentialId: String(revocationCredential!.id),
+    reasonCode: "controller_request",
+    idempotencyKey: "community-revoke-local-receipt-0001",
+    currentCredential: revocationCredential,
+  });
+  assert(revokedFromLocalReceipt.ok, revokedFromLocalReceipt.errorMessage ?? "local receipt revocation failed");
+  assert.equal(
+    registrationCredentialReadCount,
+    readsBeforeLocalRevoke,
+    "a supplied registration receipt must not trigger protected credential retrieval",
+  );
+  const mismatchedLocalCredential = await skill.revokeRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    credentialId: String(revocationCredential!.id),
+    reasonCode: "controller_request",
+    idempotencyKey: "community-revoke-local-receipt-0002",
+    currentCredential: { ...revocationCredential!, id: "urn:uuid:wrong" },
+  });
+  assert.equal(mismatchedLocalCredential.ok, false);
+  assert.equal(mismatchedLocalCredential.errorMessage, "credential_revocation_current_credential_mismatch");
+  assert.equal(registrationCredentialReadCount, readsBeforeLocalRevoke);
   const replacementPath = join(dir, "lifecycle", "registration-vc-replacement.json");
   const reissued = await skill.reissueRegistrationCredential({
     resourceDid: external.data!.registration.resourceDid,
@@ -567,6 +597,24 @@ try {
   assert(reissued.ok, reissued.errorMessage ?? "registration credential reissue failed");
   assert.equal(reissued.data?.credentialOutputPath, replacementPath);
   assert.equal(JSON.parse(await readFile(replacementPath, "utf8")).id, "urn:uuid:replacement");
+  const localReplacementPath = join(dir, "lifecycle", "registration-vc-local-replacement.json");
+  const readsBeforeLocalReissue = registrationCredentialReadCount;
+  const reissuedFromLocalReceipt = await skill.reissueRegistrationCredential({
+    resourceDid: external.data!.registration.resourceDid,
+    identityDir: dir,
+    controllerIdentityId: controllerId,
+    currentCredentialId: String(revocationCredential!.id),
+    idempotencyKey: "community-reissue-local-receipt-0001",
+    credentialOutputPath: localReplacementPath,
+    currentCredential: revocationCredential,
+  });
+  assert(reissuedFromLocalReceipt.ok, reissuedFromLocalReceipt.errorMessage ?? "local receipt reissue failed");
+  assert.equal(JSON.parse(await readFile(localReplacementPath, "utf8")).id, "urn:uuid:replacement");
+  assert.equal(
+    registrationCredentialReadCount,
+    readsBeforeLocalReissue,
+    "a supplied registration receipt must not trigger protected credential retrieval during reissue",
+  );
   const reissuedRetry = await skill.reissueRegistrationCredential({
     resourceDid: external.data!.registration.resourceDid,
     identityDir: dir,
