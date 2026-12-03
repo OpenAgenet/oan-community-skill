@@ -585,6 +585,24 @@ try {
   assert.equal(mismatchedLocalCredential.ok, false);
   assert.equal(mismatchedLocalCredential.errorMessage, "credential_revocation_current_credential_mismatch");
   assert.equal(registrationCredentialReadCount, readsBeforeLocalRevoke);
+  for (const [name, currentCredential, expected] of [
+    ["issuer", { ...revocationCredential!, issuer: "did:oan:2Xr85:2LmNo3PqRsTuVwXyZaBcDeFgHiJkLmNo" }, "credential_revocation_current_credential_mismatch"],
+    ["subject", { ...revocationCredential!, credentialSubject: { id: "did:oan:2Xr85:other1111111111111111111111111111" } }, "credential_revocation_current_credential_mismatch"],
+    ["status origin", { ...revocationCredential!, credentialStatus: { id: "https://other.test/credentials/status-1", type: "OANCredentialStatus" } }, "credential_revocation_status_reference_invalid"],
+    ["structure", { ...revocationCredential!, proof: undefined }, "credential_revocation_current_credential_mismatch"],
+  ] as const) {
+    const rejected = await skill.revokeRegistrationCredential({
+      resourceDid: external.data!.registration.resourceDid,
+      identityDir: dir,
+      controllerIdentityId: controllerId,
+      credentialId: String(revocationCredential!.id),
+      reasonCode: "controller_request",
+      idempotencyKey: `community-revoke-invalid-${name.replace(" ", "-")}-0001`,
+      currentCredential,
+    });
+    assert.equal(rejected.ok, false, name);
+    assert.equal(rejected.errorMessage, expected, name);
+  }
   const replacementPath = join(dir, "lifecycle", "registration-vc-replacement.json");
   const reissued = await skill.reissueRegistrationCredential({
     resourceDid: external.data!.registration.resourceDid,
@@ -615,6 +633,23 @@ try {
     readsBeforeLocalReissue,
     "a supplied registration receipt must not trigger protected credential retrieval during reissue",
   );
+  for (const [name, currentCredential, expected] of [
+    ["issuer", { ...revocationCredential!, issuer: "did:oan:2Xr85:2LmNo3PqRsTuVwXyZaBcDeFgHiJkLmNo" }, "credential_reissue_current_credential_mismatch"],
+    ["subject", { ...revocationCredential!, credentialSubject: { id: "did:oan:2Xr85:other1111111111111111111111111111" } }, "credential_reissue_current_credential_mismatch"],
+    ["status", { ...revocationCredential!, credentialStatus: { id: "https://other.test/credentials/status-1", type: "OANCredentialStatus" } }, "credential_reissue_status_reference_invalid"],
+  ] as const) {
+    const rejected = await skill.reissueRegistrationCredential({
+      resourceDid: external.data!.registration.resourceDid,
+      identityDir: dir,
+      controllerIdentityId: controllerId,
+      currentCredentialId: String(revocationCredential!.id),
+      idempotencyKey: `community-reissue-invalid-${name}-0001`,
+      credentialOutputPath: join(dir, "lifecycle", `invalid-${name}.json`),
+      currentCredential,
+    });
+    assert.equal(rejected.ok, false, name);
+    assert.equal(rejected.errorMessage, expected, name);
+  }
   const reissuedRetry = await skill.reissueRegistrationCredential({
     resourceDid: external.data!.registration.resourceDid,
     identityDir: dir,

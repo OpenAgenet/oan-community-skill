@@ -115,6 +115,37 @@ export interface RegistrationCredentialReissueResult {
   credentialOutputPath: string;
 }
 
+function validateLifecycleCurrentCredential(
+  credential: unknown,
+  credentialId: string,
+  resourceDid: string,
+  registrarDid: string,
+  registrarEndpoint: string,
+  mismatchCode: string,
+  statusReferenceCode: string,
+): { record: Record<string, unknown>; statusReference: string } {
+  if (!credential || typeof credential !== "object" || Array.isArray(credential)
+    || (credential as Record<string, unknown>).id !== credentialId) throw new Error(mismatchCode);
+  try { validateCurrentCredentialStructure(credential as Record<string, unknown>); }
+  catch { throw new Error(mismatchCode); }
+  const record = credential as Record<string, unknown>;
+  const subject = record.credentialSubject;
+  if (record.issuer !== registrarDid || !subject || typeof subject !== "object" || Array.isArray(subject)
+    || (subject as Record<string, unknown>).id !== resourceDid) throw new Error(mismatchCode);
+  const status = record.credentialStatus;
+  const statusReference = status && typeof status === "object" && !Array.isArray(status)
+    ? String((status as Record<string, unknown>).id ?? "") : "";
+  let statusUrl: URL;
+  let registrarUrl: URL;
+  try { statusUrl = new URL(statusReference); registrarUrl = new URL(registrarEndpoint); }
+  catch { throw new Error(statusReferenceCode); }
+  const registrarPath = registrarUrl.pathname.endsWith("/") ? registrarUrl.pathname : `${registrarUrl.pathname}/`;
+  if (!statusReference || statusUrl.origin !== registrarUrl.origin || !statusUrl.pathname.startsWith(registrarPath)) {
+    throw new Error(statusReferenceCode);
+  }
+  return { record, statusReference };
+}
+
 export async function revokeRegistrationCredentialWithSkill(
   profile: OanSkillProfile,
   input: RegistrationCredentialRevokeInput,
@@ -142,19 +173,14 @@ export async function revokeRegistrationCredentialWithSkill(
       if (!current.ok) throw new Error(current.errorMessage ?? "registration_credential_required");
       credential = current.data?.registrationCredential;
     }
-    if (!credential || typeof credential !== "object" || Array.isArray(credential)
-      || (credential as Record<string, unknown>).id !== input.credentialId) {
-      throw new Error("credential_revocation_current_credential_mismatch");
-    }
-    validateCurrentCredentialStructure(credential as Record<string, unknown>);
     const registrarDid = await resolveRegistrarDid(profile, undefined, options);
-    const credentialRecord = credential as Record<string, unknown>;
-    const credentialSubject = credentialRecord.credentialSubject;
-    if (credentialRecord.issuer !== registrarDid
-      || !credentialSubject || typeof credentialSubject !== "object" || Array.isArray(credentialSubject)
-      || (credentialSubject as Record<string, unknown>).id !== input.resourceDid) {
-      throw new Error("credential_revocation_current_credential_mismatch");
-    }
+    const endpoint = selectRegistrarEndpoint(profile);
+    if (!endpoint) throw new Error("missing_registrar_endpoint");
+    const { record: credentialRecord, statusReference } = validateLifecycleCurrentCredential(
+      credential, input.credentialId, input.resourceDid, registrarDid, endpoint,
+      "credential_revocation_current_credential_mismatch",
+      "credential_revocation_status_reference_invalid",
+    );
     const signer = {
       algorithm: "Ed25519" as const,
       keyId: identity.verificationMethodId,
@@ -176,19 +202,7 @@ export async function revokeRegistrationCredentialWithSkill(
     });
     const { assertPublicMaterial } = await import("./registration.js");
     assertPublicMaterial(request);
-    const endpoint = selectRegistrarEndpoint(profile);
-    if (!endpoint) throw new Error("missing_registrar_endpoint");
-    const statusValue = credentialRecord.credentialStatus;
-    const statusReference = statusValue && typeof statusValue === "object" && !Array.isArray(statusValue)
-      ? String((statusValue as Record<string, unknown>).id ?? "") : "";
     const statusUrl = new URL(statusReference);
-    const registrarUrl = new URL(endpoint);
-    const registrarPath = registrarUrl.pathname.endsWith("/")
-      ? registrarUrl.pathname : `${registrarUrl.pathname}/`;
-    if (!statusReference || statusUrl.origin !== registrarUrl.origin
-      || !statusUrl.pathname.startsWith(registrarPath)) {
-      throw new Error("credential_revocation_status_reference_invalid");
-    }
     let receipt: ReturnType<typeof parseRegistrationCredentialRevokeResponse> | undefined;
     try {
       const response = await createSkillFetch(profile, options.fetchImpl)(
@@ -253,6 +267,14 @@ export async function reissueRegistrationCredentialWithSkill(
       || (previous as Record<string, unknown>).id !== input.currentCredentialId) {
       throw new Error("credential_reissue_current_credential_mismatch");
     }
+    const registrarDid = await resolveRegistrarDid(profile, undefined, options);
+    const endpoint = selectRegistrarEndpoint(profile);
+    if (!endpoint) throw new Error("missing_registrar_endpoint");
+    validateLifecycleCurrentCredential(
+      previous, input.currentCredentialId, input.resourceDid, registrarDid, endpoint,
+      "credential_reissue_current_credential_mismatch",
+      "credential_reissue_status_reference_invalid",
+    );
     const issued = await issueRegistrationCredentialWithSkill(profile, {
       ...input, operation: "reissue",
     }, options);
