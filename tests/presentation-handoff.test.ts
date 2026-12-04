@@ -42,6 +42,38 @@ test('presentation handoff sends only public intent and returns an allowlisted s
   assert.deepEqual(calls, [{ name: 'presentation.request', input: intent }]);
 });
 
+test('explicit ML-DSA-44 selection is passed only to a capable trusted backend', async () => {
+  const calls: unknown[] = [];
+  const backend = {
+    capabilities: {
+      ...COMMUNITY_PRESENTATION_CAPABILITIES,
+      workflow: true,
+      modes: ['required'] as const,
+      cryptosuites: ['eddsa-jcs-2022', 'mldsa44-jcs-2024'] as const,
+    },
+    async call(_name: string, input: unknown) { calls.push(input); return { status: 'requested' }; },
+  };
+  const selected = { ...intent, cryptosuite: 'mldsa44-jcs-2024' as const };
+  assert.equal((await communityRequestPresentation(selected, backend)).ok, true);
+  assert.deepEqual(calls, [selected]);
+
+  const unsupported = {
+    ...backend,
+    capabilities: { ...backend.capabilities, cryptosuites: ['eddsa-jcs-2022'] as const },
+  };
+  const rejected = await communityRequestPresentation(selected, unsupported);
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.data.errorCode, 'vp_profile_unsupported');
+
+  const explained = await communityExplainPresentationResult({
+    receiptRef: 'receipt-ml', requestRef: 'request-ml', purpose: intent.purpose,
+    peerDid: intent.peerDid, operation: intent.operation, protocol: intent.protocol,
+    sessionRef: intent.sessionRef, vpMode: 'required', cryptosuite: 'mldsa44-jcs-2024',
+  }, backend);
+  assert.equal(explained.ok, true);
+  assert.equal((calls.at(-1) as { cryptosuite?: string }).cryptosuite, 'mldsa44-jcs-2024');
+});
+
 test('host-only material and complete credentials are rejected before signing', async () => {
   const calls: string[] = [];
   const backend = {

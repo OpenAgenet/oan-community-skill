@@ -10,6 +10,7 @@ export interface CommunityPresentationCapabilities {
   profile: 'oan-vp';
   workflow: boolean;
   modes: readonly CommunityVpMode[];
+  cryptosuites?: readonly ('eddsa-jcs-2022' | 'oan-sm2-sm3-jcs-2026' | 'mldsa44-jcs-2024')[];
 }
 
 export const COMMUNITY_PRESENTATION_CAPABILITIES: CommunityPresentationCapabilities = Object.freeze({
@@ -33,6 +34,7 @@ export interface CommunityPresentationIntent {
   sessionRef: string;
   routeRef?: string;
   vpMode?: CommunityVpMode;
+  cryptosuite?: 'eddsa-jcs-2022' | 'oan-sm2-sm3-jcs-2026' | 'mldsa44-jcs-2024';
 }
 
 export interface CommunityPresentCredentialsIntent extends CommunityPresentationIntent {
@@ -49,6 +51,7 @@ export interface CommunityPresentationExplanationInput {
   sessionRef: string;
   routeRef?: string;
   vpMode: Exclude<CommunityVpMode, 'disabled'>;
+  cryptosuite?: 'eddsa-jcs-2022' | 'oan-sm2-sm3-jcs-2026' | 'mldsa44-jcs-2024';
 }
 
 type SafePresentationResult = {
@@ -61,7 +64,7 @@ type SafePresentationResult = {
   requestRef?: string;
 };
 
-const intentKeys = new Set(['credentialTypes', 'purpose', 'peerDid', 'operation', 'protocol', 'sessionRef', 'routeRef', 'vpMode']);
+const intentKeys = new Set(['credentialTypes', 'purpose', 'peerDid', 'operation', 'protocol', 'sessionRef', 'routeRef', 'vpMode', 'cryptosuite']);
 const forbiddenKey = /^(?:privateKey.*|secretKey|seed|proofValue|challenge|token|authorization|keyRef|identityDir|identityPath|callerId|tenantId|credential|credentials|verifiableCredential|presentation|verifiablePresentation)$/i;
 const didPattern = /^did:[a-z0-9]+:[^\s]{1,240}$/i;
 const refPattern = /^[A-Za-z0-9][A-Za-z0-9:._/-]{0,255}$/;
@@ -100,6 +103,8 @@ function validateIntent(input: unknown, extraKeys: readonly string[] = []): inpu
   if (!['a2a', 'mcp', 'hermes', 'http'].includes(String(input.protocol))) return false;
   if (input.routeRef !== undefined && (!validateText(input.routeRef) || !refPattern.test(input.routeRef as string))) return false;
   if (input.vpMode !== undefined && !['disabled', 'optional', 'required'].includes(String(input.vpMode))) return false;
+  if (input.cryptosuite !== undefined
+    && !['eddsa-jcs-2022', 'oan-sm2-sm3-jcs-2026', 'mldsa44-jcs-2024'].includes(String(input.cryptosuite))) return false;
   return true;
 }
 
@@ -154,6 +159,9 @@ async function callPresentation(name: string, input: CommunityPresentationIntent
   const mode = input.vpMode ?? 'required';
   const unavailable = capabilityResult(mode, backend);
   if (unavailable) return { ok: mode === 'optional', data: unavailable } as const;
+  if (input.cryptosuite && !backend?.capabilities.cryptosuites?.includes(input.cryptosuite)) {
+    return { ok: false as const, data: { status: 'rejected' as const, errorCode: 'vp_profile_unsupported' } };
+  }
   try {
     return { ok: true as const, data: sanitizeResult(await backend!.call(name, structuredClone(input))) };
   } catch (error) {
@@ -174,17 +182,22 @@ export function communityPresentCredentials(input: CommunityPresentCredentialsIn
 }
 
 export async function communityExplainPresentationResult(input: CommunityPresentationExplanationInput, backend?: CommunityPresentationBackend) {
-  if (!object(input) || Object.keys(input).some(key => !['receiptRef', 'requestRef', 'purpose', 'peerDid', 'operation', 'protocol', 'sessionRef', 'routeRef', 'vpMode'].includes(key))
+  if (!object(input) || Object.keys(input).some(key => !['receiptRef', 'requestRef', 'purpose', 'peerDid', 'operation', 'protocol', 'sessionRef', 'routeRef', 'vpMode', 'cryptosuite'].includes(key))
     || !validateText(input.receiptRef) || !refPattern.test(input.receiptRef)
     || !validateText(input.requestRef) || !refPattern.test(input.requestRef)
     || !validateText(input.purpose) || !didPattern.test(String(input.peerDid))
     || !validateText(input.operation) || !['a2a', 'mcp', 'hermes', 'http'].includes(String(input.protocol))
     || !validateText(input.sessionRef) || (input.routeRef !== undefined && (!validateText(input.routeRef) || !refPattern.test(input.routeRef)))
-    || !['optional', 'required'].includes(String(input.vpMode))) {
+    || !['optional', 'required'].includes(String(input.vpMode))
+    || (input.cryptosuite !== undefined
+      && !['eddsa-jcs-2022', 'oan-sm2-sm3-jcs-2026', 'mldsa44-jcs-2024'].includes(String(input.cryptosuite)))) {
     return { ok: false as const, data: { status: 'rejected' as const, errorCode: 'presentation_request_invalid' } };
   }
   const unavailable = capabilityResult(input.vpMode, backend);
   if (unavailable) return { ok: false as const, data: unavailable };
+  if (input.cryptosuite && !backend?.capabilities.cryptosuites?.includes(input.cryptosuite)) {
+    return { ok: false as const, data: { status: 'rejected' as const, errorCode: 'vp_profile_unsupported' } };
+  }
   try {
     return { ok: true as const, data: sanitizeResult(await backend!.call('presentation.result.explain', structuredClone(input))) };
   } catch (error) {
