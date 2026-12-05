@@ -6,11 +6,30 @@ Email: jlxufly@gmail.com
 
 # OAN Community Skill
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 `oan-community-skill` is the community-facing AI workflow package for
 OpenAgenet (OAN), an open infrastructure project for the Internet of Agents (IoA).
 It helps users turn Agent Service, Skill, MCP Server, and Tool/API
 resources into `did:oan` resource registrations and then query Discovery with
 trust-aware, semantic discovery workflows.
+
+The package is the guided workflow layer above `oan-sdk-ts`. It combines typed
+protocol operations with user-facing steps, local identity persistence,
+recoverable results, CLI commands, and Skill instructions so an agent or human
+operator can complete registration without manually assembling every DID,
+digest, proof, and request object.
+
+It supports both the official OAN services and explicitly configured compatible
+nodes. The selected Registrar supplies its DID, authorized-domain catalog, and
+current registration rules; the selected Discovery service supplies its index
+and query behavior. The Skill does not invent network authority or silently
+fall back to a different node after a signed operation has begun.
+
+Resource owners, open-source maintainers, small development teams, ecosystem
+portals, and agent hosts can use the same package. Low-level applications may
+call the TypeScript API, people can use the CLI, and an AI host can follow
+`SKILL.md` while still executing the same reviewed implementation.
 
 Published package:
 
@@ -19,6 +38,59 @@ npm install @openagenet/oan-community-skill
 ```
 
 It depends on `@openagenet/oan-sdk-ts`.
+
+## Current Capabilities
+
+- guided registration for Agent Service, Skill, MCP Server, and Tool/API resources
+- self-controlled, dedicated-controller, and controller-authorized workflows
+- local identity creation, protected persistence, retry, and version update
+- registration credential retrieval, status inspection, revocation, and reissuance
+- semantic Discovery queries, exact-DID lookup, explanations, and lifecycle checks
+- official-preferred or explicitly configured third-party node selection
+- Runtime handoff for protected calls and mutual identity verification
+- Presentation Request and VP handoff through an authenticated local Runtime
+- Ed25519, SM2, and ML-DSA-44 identity and presentation compatibility through
+  the OAN SDK and Runtime
+- CLI, TypeScript API, and Codex/agent Skill distribution in one package
+
+Registration assistance starts from either structured metadata or ordinary
+Markdown. The Skill extracts a candidate, identifies missing authoritative
+facts, reports description-quality issues, queries the current domain catalog,
+and creates a reviewable draft. Finalization creates or reuses the local
+identity, computes current protocol bindings, adds resource and optional
+controller proofs, submits the request, and saves the receipt and identity
+materials for later updates.
+
+Controller workflows cover the full distinction between an independently
+registered controller and the resource it manages. A resource always owns its
+resource identity and signing key; the controller contributes the explicit
+authorization proof used for administration. The Skill checks that the declared
+controller, local identity record, Registrar index, and registration material
+refer to the same relationship.
+
+Discovery assistance offers exact resource lookup, bounded listing, semantic
+query construction, explanations, lifecycle polling, and current credential
+status. It can help normalize capability tags and filters while preserving the
+resource owner's responsibility for endpoints, licenses, maintainers,
+authorized domains, and other externally verifiable claims.
+
+Credential lifecycle workflows retrieve the current registration credential
+under the Registrar's access policy, inspect status, request revocation, track
+delivery, and obtain a replacement credential. Local records distinguish the
+current credential from archived credentials so subsequent VP and protected
+call workflows do not silently reuse revoked material.
+
+Identity handoff lets a trusted local Runtime import identity and credential
+references without exposing private keys to the Skill host. The Skill can then
+request mutual verification, create or answer a Presentation Request, explain a
+bound receipt, and optionally execute a protected call through a host-configured
+route. Registration and Discovery remain independently usable when Runtime is
+not configured.
+
+As a distributable Skill, the npm package includes implementation code,
+`SKILL.md`, host metadata, reference guides, and CLI scripts. This keeps the
+instructions and executable behavior versioned together and makes community
+workflows reproducible across supported agent hosts.
 
 The skill helps users register and discover OAN product resources through
 Registrar and Discovery endpoints. It does not operate the OAN network itself.
@@ -106,6 +178,9 @@ Primary workflows:
 - register `agent_service`, `skill`, `mcp_server`, and `tool_api`
 - query Discovery, including semantic query explanations when available
 - inspect resource lifecycle from a product-owner perspective
+- revoke a current registration credential and request a replacement credential
+- hand public presentation intent and opaque identity references to a trusted
+  local Runtime for VP-based peer verification
 - suggest registration metadata, capability tags, and Discovery query filters
 
 ## Three registration scenarios
